@@ -3,6 +3,8 @@ package com.yourname.mp3player.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -16,6 +18,7 @@ import com.yourname.mp3player.domain.PlaybackState
 import com.yourname.mp3player.domain.PlayerController
 import com.yourname.mp3player.domain.RepeatMode
 import com.yourname.mp3player.domain.Song
+import com.yourname.mp3player.domain.usecase.ListenTracker
 import com.yourname.mp3player.domain.usecase.RankingRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,13 +48,13 @@ class Media3PlayerController(private val context: Context) : PlayerController {
     private val pending = mutableListOf<() -> Unit>()
 
     // Listen tracking for the current "play instance" of a song
-    private var playedMs = 0L
+    private val tracker = ListenTracker()   // real listened time, measured in media time
     private var listenCounted = false
     private var completionSent = false
     private var lastKnownDuration = 0L
 
     private fun resetListen() {
-        playedMs = 0L
+        tracker.reset()
         listenCounted = false
         completionSent = false
         lastKnownDuration = 0L
@@ -76,7 +79,10 @@ class Media3PlayerController(private val context: Context) : PlayerController {
     private fun emitCompletion(song: Song?) {
         if (song == null || completionSent) return
         val duration = if (song.durationMs > 0) song.durationMs else lastKnownDuration
-        if (RankingRules.isCompleted(playedMs, duration)) {
+        tracker.creditTail(duration)
+        val ok = RankingRules.isCompleted(tracker.playedMs, duration)
+        Log.d(TAG, "completion check \"${song.title}\": played ${tracker.playedMs / 1000}s of ${duration / 1000}s -> ${if (ok) "BONUS" else "no bonus"}")
+        if (ok) {
             completionSent = true
             _events.tryEmit(ListenEvent(song, ListenType.COMPLETION))
         }
@@ -101,6 +107,17 @@ class Media3PlayerController(private val context: Context) : PlayerController {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) emitCompletion(_state.value.currentSong)
             if (playbackState == Player.STATE_READY) controller?.let { syncDuration(it) }
+        }
+
+        // A seek (from any controller) must not be counted as listened time
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+            ) tracker.onDiscontinuity()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -130,8 +147,9 @@ class Media3PlayerController(private val context: Context) : PlayerController {
                 delay(TICK_MS)
                 val c = controller
                 if (c != null && c.isPlaying) {
-                    _state.update { it.copy(positionMs = c.currentPosition) }
-                    playedMs += TICK_MS
+                    val pos = c.currentPosition
+                    _state.update { it.copy(positionMs = pos) }
+                    tracker.onTick(pos, SystemClock.elapsedRealtime())
                     c.duration.takeIf { it > 0 }?.let { lastKnownDuration = it }
                     syncDuration(c)
                     checkListen(c)
@@ -144,8 +162,9 @@ class Media3PlayerController(private val context: Context) : PlayerController {
         if (listenCounted) return
         val song = _state.value.currentSong ?: return
         val duration = if (song.durationMs > 0) song.durationMs else c.duration.coerceAtLeast(0L)
-        if (RankingRules.isListen(playedMs, duration)) {
+        if (RankingRules.isListen(tracker.playedMs, duration)) {
             listenCounted = true
+            Log.d(TAG, "listen counted \"${song.title}\" after ${tracker.playedMs / 1000}s")
             _events.tryEmit(ListenEvent(song))
         }
     }
@@ -230,6 +249,7 @@ class Media3PlayerController(private val context: Context) : PlayerController {
     override fun previous() = withController { it.seekToPreviousMediaItem() }
 
     override fun seekTo(positionMs: Long) = withController {
+        tracker.onDiscontinuity()
         it.seekTo(positionMs)
         _state.update { s -> s.copy(positionMs = positionMs) }
     }
@@ -259,5 +279,6 @@ class Media3PlayerController(private val context: Context) : PlayerController {
 
     private companion object {
         const val TICK_MS = 500L
+        const val TAG = "SonoraRank"
     }
 }

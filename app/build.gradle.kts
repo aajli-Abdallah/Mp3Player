@@ -13,8 +13,8 @@ android {
         applicationId = "com.yourname.mp3player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.2.3"
+        versionCode = 11
+        versionName = "1.2.4"
     }
     buildTypes {
         release { isMinifyEnabled = false }
@@ -28,6 +28,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     val media3 = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-session:$media3")

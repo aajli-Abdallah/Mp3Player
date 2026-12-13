@@ -1,7 +1,7 @@
 # MP3 Player: PROGRESS TRACKER
 
 App: Android MP3 player, Kotlin + Compose + Media3. Package: com.yourname.mp3player
-Baseline v1.0.2 = working app before ranking. Current build: v1.2.3 (versionCode 10) = Room, favorites, playlists, song menu, backup, settings.
+Baseline v1.0.2 = working app before ranking. Current build: v1.2.4 (versionCode 11) = Room, favorites, playlists, song menu, backup, settings.
 
 ## Rules we follow
 - Build in small milestones; every milestone must compile and run.
@@ -161,3 +161,13 @@ Plan: Room+history, favorites, song menu (+Hide), playlists, backup/restore, set
 - New app icon based on the author's initials: "AA" drawn as two sound-wave peaks on the violet->pink gradient with vinyl
   grooves behind. Adaptive icon: ic_launcher_background / _foreground / _monochrome (themed icons). Edit the pathData to tweak.
   Store-listing PNG: Sonora_icon_512.png (delivered next to the zip; not used by the app build).
+
+## v1.2.4: listening-time accounting fix (rule 3 + rule 1 were unreliable)
+- BUG: playedMs += 500 per timer tick. Wrong when ticks are throttled (background / screen off), when audio runs fast (2x),
+  etc. => the +2 completion bonus (needs 90%) and even the +1 listen (needs 30 s) were often NOT awarded.
+  Simulation: normal 180 s OK; 2x -> 90 s; ticks every 1.5 s -> 60 s; every 5 s -> 18 s.
+- FIX: domain/usecase/ListenTracker measures how far the playback POSITION moved (media time); pauses and seeks count nothing;
+  tail (last <=15 s after the last tick) credited at a natural end. Controller uses it; seeks reported via onPositionDiscontinuity.
+- Unit tests: app/src/test/.../ListenTrackerTest.kt (run: ./gradlew test).
+- Debug: Logcat tag "SonoraRank" prints each "listen counted" / "completion check ... BONUS | no bonus" decision.
+- Existing points are not recalculated (history only stores awarded points).
